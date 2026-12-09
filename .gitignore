@@ -13,6 +13,7 @@ dist/
 # Render outputs and caches
 out/
 .dialog_tts_cache/
+.audiobook_cache/
 *.mp3
 *.wav
 *.zip

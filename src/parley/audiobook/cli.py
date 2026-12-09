@@ -69,6 +69,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Turn off Safe Mode (fewer parallel requests, a check for cut-off audio, and up to "
         "3 minutes of retry rounds for chunks that fail). Faster, but fails more often.",
     )
+    parser.add_argument(
+        "--cache-dir",
+        help="Keep finished chunks in this folder, so running a failed book again only makes the "
+        "missing chunks (default: no cache).",
+    )
     add_tag_args(parser)
     parser.add_argument(
         "--list-voices",
@@ -127,6 +132,7 @@ async def run(args: argparse.Namespace) -> None:
         max_chars=args.chunk_size,
         concurrency=args.concurrency,
         safe_mode=args.safe_mode,
+        cache_dir=Path(args.cache_dir) if args.cache_dir else None,
         tags=tags,
         on_progress=print_progress,
     )
@@ -140,7 +146,7 @@ def main() -> None:
     try:
         asyncio.run(run(args))
     except KeyboardInterrupt:
-        raise SystemExit(130)
+        raise SystemExit(130) from None
     except TTSError as error:
         raise SystemExit(f"error: {error}") from None
     finally:

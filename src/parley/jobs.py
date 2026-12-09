@@ -457,10 +457,10 @@ async def run_narration(text: str, settings: Settings, catalog: Catalog, on_prog
                                     Path(settings.out_dir).expanduser(), opts, on_progress)
     spec = narrator_spec(settings, catalog)
     out = Path(settings.out_dir).expanduser() / f"{safe_name(settings.out_name)}.mp3"
+    # The cached backend: running a failed book again only makes the chunks that are missing.
     await build_audiobook(text, spec.voice, out, rate=spec.rate, volume=spec.volume, pitch=spec.pitch,
-                          max_chars=settings.chunk_size, concurrency=settings.concurrency,
-                          safe_mode=settings.safe_mode, tags=tags_for(settings),
-                          on_progress=on_progress)
+                          max_chars=settings.chunk_size, tags=tags_for(settings), on_progress=on_progress,
+                          backend=backend or make_backend(settings))
     return [(out, 0)]
 
 

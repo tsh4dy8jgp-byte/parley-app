@@ -25,8 +25,10 @@ Dialogues also need ffmpeg on PATH (`brew install ffmpeg`, `sudo apt install ffm
 `winget install Gyan.FFmpeg`). The ready-made app below has it built in.
 
 Parley pins edge-tts to upstream commit
-[`bd44c1d`](https://github.com/rany2/edge-tts/commit/bd44c1d1aaebdc1db7f47456ee12431b42ec7cac),
-including Sec-MS-GEC v2 authentication and server-date parsing fixes. Installing from source
+[`cb000db`](https://github.com/rany2/edge-tts/commit/cb000db4fc6ca508faf482ca4aa889f225835622)
+(7.4.2 plus later fixes). It reports dropped and cut-off answers as errors instead of returning
+truncated audio, times out stalled connections, and accepts voices with a script subtag such as
+`iu-Latn-CA-TaqqiqNeural`. Installing from source
 requires Git and access to GitHub. To update an existing source installation after pulling
 Parley's changes, run `python -m pip install --upgrade -e ".[gui]"` (or `-e .` for audiobook only).
 
@@ -40,14 +42,16 @@ the app using the instructions below, or install a newer Parley desktop build.
 
 Microsoft's free speech service drops requests now and then: one voice stops answering for a few
 minutes, too many parallel requests get throttled, and sometimes a clip comes back cut short
-with no error (see the edge-tts issues
+(see the edge-tts issues
 [#473](https://github.com/rany2/edge-tts/issues/473),
 [#512](https://github.com/rany2/edge-tts/issues/512),
 [#482](https://github.com/rany2/edge-tts/issues/482),
 [#190](https://github.com/rany2/edge-tts/issues/190)). Safe Mode is slower and fails far less:
 
-- at most 2 requests at a time, at least 0.5 s apart; after a 429/503 answer, every request
-  pauses (10 s, doubling up to 60 s);
+- at most 2 requests at a time, at least 0.5 s apart. After a 429/503 answer, or when the service
+  closes the connection before the audio is complete, every request pauses (10 s, doubling up
+  to 60 s). Parley does all the retrying itself (edge-tts' own retries are off), so every retry
+  keeps this pacing;
 - each clip is checked against the shortest time its text can take, and a cut-off clip is made
   again (the same short length twice is accepted as real);
 - a line that still fails waits for the end of the run. A voice that fails 2 lines in a row has
@@ -57,7 +61,10 @@ with no error (see the edge-tts issues
 - if lines still fail, the message names the voice and the lines and says whether the other
   voices worked. Finished lines stay cached, so the next run only makes the missing ones.
   HTTP 403, a malformed voice name and no internet connection stop the run at once, because
-  waiting can't fix them.
+  waiting can't fix them. So does a line the service twice refuses without any audio: the voice can't say something in
+  that text, or the service doesn't know the voice. The message quotes the line so you can fix it.
+  Plain narration in the app is cached the same way; for the `audiobook` command pass
+  `--cache-dir DIR`.
 
 Turn it off in Advanced → Performance, or with `--no-safe-mode` on `dialog-tts` and `audiobook`.
 Off is today's fast mode: 4 parallel requests (or `--concurrency`), 4 quick tries per line, and
@@ -211,6 +218,9 @@ asyncio.run(make())
   for cut-off chunks, and retry rounds for chunks that fail. `--no-safe-mode` turns it off; then
   tune `--concurrency` down if you hit throttling on very large books. Chunks with nothing to say
   (`* * *`) are skipped.
+- For long books, pass `--cache-dir DIR` (for example `--cache-dir .audiobook_cache`): finished
+  chunks are kept there, so if the run fails, running the same command again only makes the
+  missing chunks.
 - `*Multilingual*` voices guess the language of each line, so their pronunciation may be messy,
   especially on short lines. `audiobook` prints a warning when the narrator is one.
 - `audiobook` reads `[sound Name]` lines aloud as text (and warns about them). To play the audio

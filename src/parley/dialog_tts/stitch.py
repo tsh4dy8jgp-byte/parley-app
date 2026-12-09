@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import io
 from dataclasses import dataclass, field
-from typing import Dict, FrozenSet, List, Optional, Sequence, Tuple, Union
+from typing import TYPE_CHECKING, Dict, FrozenSet, List, Optional, Sequence, Tuple, Union
+
+if TYPE_CHECKING:
+    from pydub import AudioSegment
 
 from .script import Pause, Segment, Sound, Utterance
 from .voices import NARRATOR_ROLES

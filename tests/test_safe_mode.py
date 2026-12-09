@@ -236,7 +236,7 @@ def fake_communicate(monkeypatch, answers):
 
     class Fake:
         def __init__(self, text, voice, **kw):
-            calls.append(SimpleNamespace(text=text, voice=voice, started=tts._now()))
+            calls.append(SimpleNamespace(text=text, voice=voice, started=tts._now(), kw=kw))
             self.answer = answers[min(len(calls), len(answers)) - 1]
 
         async def stream(self):
@@ -381,3 +381,60 @@ def test_losing_the_network_mid_run_waits_for_the_next_round(clock):
         asyncio.run(synth_all(Drops(error=offline_error()), jobs_of(s)))
     assert [p for p in clock.sleeps if p >= 60] == [60.0, 120.0]      # two lines got through: not offline yet
     assert caught.value.offline                                    # but the message says what it was
+
+
+# --- edge-tts 7.4 errors (its TROUBLESHOOTING.md) ----------------------------------------------
+
+def closed_early():
+    return edge_tts.exceptions.ConnectionClosedBeforeAudio("closed", close_code=1006,
+                                                           received=("response", "turn.start"))
+
+
+def test_edge_tts_does_not_retry_on_its_own(clock, monkeypatch):
+    calls = fake_communicate(monkeypatch, [mp3(4.0)])
+    asyncio.run(EdgeBackend(SAFE).synth(LINE, VoiceSpec(ANNA)))
+    assert calls[0].kw["max_retries"] == 0
+    assert calls[0].kw["receive_timeout"] == tts.RECEIVE_TIMEOUT
+
+
+@pytest.mark.parametrize("error", [closed_early(),
+                                   edge_tts.exceptions.IncompleteAudio("cut", close_code=1006)])
+def test_a_dropped_answer_is_retried_after_a_shared_pause(clock, monkeypatch, error):
+    calls = fake_communicate(monkeypatch, [error, mp3(4.0)])
+    audio = asyncio.run(EdgeBackend(SAFE).synth(LINE, VoiceSpec(ANNA)))
+    assert audio == mp3(4.0) and len(calls) == 2
+    assert calls[1].started - calls[0].started >= SAFE.throttle_pause
+
+
+@pytest.mark.parametrize("silent", [
+    edge_tts.exceptions.NoAudioReceived("finished without audio"),
+    edge_tts.exceptions.ConnectionClosedBeforeAudio("unknown voice", close_code=1007, received=("turn.start",)),
+])
+def test_no_audio_twice_is_reported_at_once(clock, monkeypatch, silent):
+    for policy in (SAFE, FAST):
+        calls = fake_communicate(monkeypatch, [silent, silent, mp3(4.0)])
+        with pytest.raises(tts.NoSpeechForText, match="returns no audio for") as caught:
+            asyncio.run(EdgeBackend(policy).synth(LINE, VoiceSpec(ANNA)))
+        assert len(calls) == 2 and isinstance(caught.value, SpeechRejected)
+    assert clock.sleeps and max(clock.sleeps) < SAFE.throttle_pause   # a refusal is no sign of throttling
+
+
+def test_no_audio_once_is_retried(clock, monkeypatch):
+    silent = edge_tts.exceptions.NoAudioReceived("finished without audio")
+    calls = fake_communicate(monkeypatch, [silent, mp3(4.0)])
+    assert asyncio.run(EdgeBackend(SAFE).synth(LINE, VoiceSpec(ANNA))) == mp3(4.0)
+    assert len(calls) == 2
+
+
+def test_edge_tts_errors_are_described_in_one_clause():
+    from parley.tts_errors import describe_tts_error
+
+    assert describe_tts_error(closed_early()) == (
+        "the service closed the connection before sending audio (close code 1006)")
+    assert "partway" in describe_tts_error(edge_tts.exceptions.IncompleteAudio("x"))
+    assert describe_tts_error(edge_tts.exceptions.NoAudioReceived("x")) == (
+        "the service finished without sending audio")
+
+
+def test_pinned_edge_tts_accepts_voices_with_a_script_subtag():
+    edge_tts.Communicate("Hallo", "iu-Latn-CA-TaqqiqNeural")      # rejected before edge-tts #538

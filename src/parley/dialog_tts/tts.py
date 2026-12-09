@@ -6,6 +6,14 @@ app and both CLIs) is built from what the edge-tts issue tracker reports: fewer 
 with a gap between starts, one shared pause when the service answers 429/503, a check that each
 clip is not cut short, and rounds at the end of the run for the lines that failed, so one voice
 that stops answering for a few minutes does not hold up the others.
+
+edge-tts (7.4+) is asked not to retry on its own (`max_retries=0`): every request then goes through
+the policy's pacing and throttle pauses. Its exceptions say what went wrong (see its
+TROUBLESHOOTING.md): `ConnectionClosedBeforeAudio` and `IncompleteAudio` are the service dropping
+the connection (an overloaded voice or throttling) and are retried after a shared pause;
+a plain `NoAudioReceived` (the service finished without audio) and a close with code 1007 (the
+service refused the request, e.g. a voice name it does not know) happen again every time, so such a
+line is tried once more and then reported instead of retried for minutes.
 """
 
 from __future__ import annotations
@@ -85,6 +93,11 @@ class _BadRequest(Exception):
     """edge-tts refused the parameters before sending anything (e.g. a malformed voice name)."""
 
 
+class NoSpeechForText(SpeechRejected):
+    """The service refused the same line twice without any audio: the voice can't say this text,
+    or the service doesn't know the voice."""
+
+
 class _ClipTooShort(RuntimeError):
     pass
 
@@ -108,6 +121,7 @@ class EdgeBackend:
         p = self.policy
         last: Optional[Exception] = None
         short: List[float] = []     # lengths of clips that came back too short, across attempts
+        refused = 0                 # answers that will be the same every time (is_refused)
         async with self._sem:
             for attempt in range(1, p.attempts + 1):
                 await self._wait_turn()
@@ -120,6 +134,14 @@ class EdgeBackend:
                     return audio
                 except Exception as e:  # noqa: BLE001 - network/service errors are transient
                     last = e
+                    if is_refused(e):
+                        refused += 1
+                        if refused >= 2:    # the same answer twice: retrying won't change it
+                            raise NoSpeechForText(
+                                f"{spec.voice} returns no audio for {text[:60]!r}. The service may not know "
+                                "this voice, or the voice can't say something in the text: check the voice "
+                                "name, change the text, or pick another voice."
+                            ) from e
                     if p.safe and is_fatal(e):
                         cause = e.__cause__ if isinstance(e, _BadRequest) else e
                         raise SpeechRejected(f"{spec.voice}: {describe_tts_error(cause)}") from cause
@@ -131,7 +153,10 @@ class EdgeBackend:
 
     async def _fetch(self, edge_tts, text: str, spec: VoiceSpec) -> bytes:
         try:
-            comm = edge_tts.Communicate(text, spec.voice, rate=spec.rate, pitch=spec.pitch, volume=spec.volume)
+            # max_retries=0: the policy owns every retry, so retries keep its pacing and throttle pauses.
+            comm = edge_tts.Communicate(text, spec.voice, rate=spec.rate, pitch=spec.pitch, volume=spec.volume,
+                                        connect_timeout=CONNECT_TIMEOUT, receive_timeout=RECEIVE_TIMEOUT,
+                                        max_retries=0)
         except (ValueError, TypeError) as e:
             raise _BadRequest(str(e)) from e
         audio = bytearray()
@@ -168,16 +193,46 @@ class EdgeBackend:
             self._next_start = _now() + self.policy.start_gap
 
     def _note_throttle(self, error: BaseException) -> None:
-        if self.policy.throttle_pause and http_status(error) in (429, 503):
+        if self.policy.throttle_pause and is_throttled(error):
             self._throttled += 1
             pause = min(60.0, self.policy.throttle_pause * 2 ** (self._throttled - 1))
             self._resume_at = max(self._resume_at, _now() + pause)
+
+
+CONNECT_TIMEOUT = 10     # seconds to open the connection (edge-tts' default)
+RECEIVE_TIMEOUT = 60     # seconds between two messages from the service (edge-tts' default)
 
 
 def http_status(error: Optional[BaseException]) -> Optional[int]:
     from aiohttp import ClientResponseError
 
     return error.status if isinstance(error, ClientResponseError) else None
+
+
+def dropped_early(error: BaseException) -> bool:
+    """The service closed the connection before the end of the answer, with or without some audio:
+    an overloaded voice, or the service limiting this network (edge-tts #512). Not a refusal."""
+    from edge_tts.exceptions import ConnectionClosedBeforeAudio, IncompleteAudio
+
+    return isinstance(error, (ConnectionClosedBeforeAudio, IncompleteAudio)) and not is_refused(error)
+
+
+REFUSED_CLOSE_CODE = 1007    # "invalid payload": what the service closes with for a voice it doesn't know
+
+
+def is_refused(error: BaseException) -> bool:
+    """An answer that repeats on every try: the service finished the request normally but sent no
+    audio (edge-tts #473), or closed it with REFUSED_CLOSE_CODE before any audio."""
+    from edge_tts.exceptions import ConnectionClosedBeforeAudio, NoAudioReceived
+
+    if isinstance(error, ConnectionClosedBeforeAudio):
+        return error.close_code == REFUSED_CLOSE_CODE
+    return isinstance(error, NoAudioReceived)
+
+
+def is_throttled(error: BaseException) -> bool:
+    """Signs that every request should slow down: HTTP 429/503, or the service dropping answers."""
+    return http_status(error) in (429, 503) or dropped_early(error)
 
 
 def is_fatal(error: BaseException) -> bool:

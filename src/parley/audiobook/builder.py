@@ -23,6 +23,7 @@ async def build_audiobook(
     safe_mode: bool = True,
     tags: Optional[Tags] = None,
     on_progress: Optional[Callable[[int, int], None]] = None,
+    cache_dir: Optional[Path] = None,
     backend=None,
 ) -> Path:
     """Convert *text* into an MP3 audiobook at *output_path*.
@@ -31,11 +32,12 @@ async def build_audiobook(
     uses at most 2 and retries failed chunks in rounds, see dialog_tts.tts.SAFE) and written to the
     output file in their original order. Chunks with nothing to say ("* * *") are skipped. *tags*
     (if given) are written as ID3 tags; an empty title becomes the file name. Edge TTS emits a
-    self-contained MP3 stream per request, so streams can be concatenated directly. *backend*
-    replaces the edge-tts backend (tests).
+    self-contained MP3 stream per request, so streams can be concatenated directly. With
+    *cache_dir*, finished chunks are kept there, so running a failed book again only makes the
+    missing chunks. *backend* replaces the edge-tts backend (the app passes its cached one).
     """
     # Imported here: dialog_tts imports audiobook.voices, so a module-level import would be circular.
-    from ..dialog_tts.tts import EdgeBackend, SynthesisFailed, policy_for, synth_all
+    from ..dialog_tts.tts import CachedBackend, EdgeBackend, SynthesisFailed, policy_for, synth_all
     from ..dialog_tts.voices import VoiceSpec
 
     chunks = [c for c in split_text(text, max_chars=max_chars) if speakable(c)]
@@ -44,7 +46,10 @@ async def build_audiobook(
 
     spec = VoiceSpec(voice, rate=rate, pitch=pitch, volume=volume)
     jobs = [(chunk, spec) for chunk in chunks]
-    backend = backend or EdgeBackend(policy_for(safe_mode, concurrency))
+    if backend is None:
+        backend = EdgeBackend(policy_for(safe_mode, concurrency))
+        if cache_dir is not None:
+            backend = CachedBackend(backend, Path(cache_dir).expanduser())
     try:
         audio = await synth_all(backend, jobs, on_progress)
     except SynthesisFailed as error:

@@ -15,6 +15,17 @@ first press, even if that press takes longer. It is on by default.
 | Silent truncation: audio cut short or words dropped, no error | #190, #230, #390 | not detected |
 | 403 when Microsoft changes the token | #290, #490 | needs an edge-tts update; the pinned 7.3.1 has the October 2026 fix |
 
+**Update 2026-12-10.** Parley now pins edge-tts `cb000db` (7.4.2 plus later fixes). edge-tts raises
+`ConnectionClosedBeforeAudio` / `IncompleteAudio` for early closes, where it used to return
+truncated audio silently, and `NoAudioReceived` for a request that finished with no audio. Parley
+turns edge-tts' own retries off (`max_retries=0`) so its pacing covers every request, treats early
+closes like 429/503 (a shared pause), and reports a line that is refused twice in a row at
+once (`NoSpeechForText`), because retrying does not help (TROUBLESHOOTING.md upstream). A refusal is
+`NoAudioReceived`, or an early close with code 1007, which the service sends for a voice it doesn't
+know (measured on 2026-12-10). The length
+check stays as a backstop. Plain narration is now cached in the app and with `audiobook
+--cache-dir`, which removes the non-goal below.
+
 ## Goals
 
 - One press of Generate finishes a dialogue render in nearly all cases.

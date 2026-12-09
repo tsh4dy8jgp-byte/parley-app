@@ -190,7 +190,7 @@ def main(argv=None) -> None:
     try:
         {"render": cmd_render, "voices": cmd_voices}[a.cmd](a)
     except KeyboardInterrupt:
-        raise SystemExit(130)
+        raise SystemExit(130) from None
     except TTSError as error:
         raise SystemExit(f"error: {error}") from None
 

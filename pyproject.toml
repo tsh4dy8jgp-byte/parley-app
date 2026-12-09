@@ -9,7 +9,7 @@ description = "Parley: from one narrator to a full cast. Audiobooks and multi-vo
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = [
-    "edge-tts @ git+https://github.com/rany2/edge-tts.git@bd44c1d1aaebdc1db7f47456ee12431b42ec7cac",
+    "edge-tts @ git+https://github.com/rany2/edge-tts.git@cb000db4fc6ca508faf482ca4aa889f225835622",
     "mutagen>=1.47",
 ]
 

@@ -24,4 +24,20 @@ def describe_tts_error(error: Optional[Exception]) -> str:
         )
     if isinstance(error, ClientResponseError):     # str() would include the token-bearing URL
         return f"HTTP {error.status}: {error.message}"
-    return str(error)
+    short = _describe_edge_error(error)
+    return short if short is not None else str(error)
+
+
+def _describe_edge_error(error: Optional[Exception]) -> Optional[str]:
+    """One short clause for edge-tts' own exceptions; their str() is several sentences and a link."""
+    from edge_tts.exceptions import ConnectionClosedBeforeAudio, IncompleteAudio, NoAudioReceived
+
+    code = getattr(error, "close_code", None)
+    closed = f" (close code {code})" if code is not None else ""
+    if isinstance(error, ConnectionClosedBeforeAudio):
+        return f"the service closed the connection before sending audio{closed}"
+    if isinstance(error, IncompleteAudio):
+        return f"the service closed the connection partway through the audio{closed}"
+    if isinstance(error, NoAudioReceived):
+        return "the service finished without sending audio"
+    return None

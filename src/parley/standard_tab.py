@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Callable, Dict, List, Tuple
+from typing import TYPE_CHECKING, Dict, List, Tuple
 
 import customtkinter as ctk
 
@@ -297,7 +297,7 @@ class StandardTab(ctk.CTkFrame):
             spans: Dict[str, List[str]] = {"speaker": [], "comment": []}
             for n, line in enumerate(text.splitlines(), 1):
                 s = line.lstrip()
-                if s.startswith("#") or s.startswith("@"):
+                if s.startswith(("#", "@")):
                     spans["comment"] += [f"{n}.0", f"{n}.end"]
                 else:
                     m = tags.match(line)

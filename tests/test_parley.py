@@ -440,6 +440,17 @@ def test_validate_finds_sounds_next_to_the_file_or_in_the_chosen_folder(tmp_path
     assert set(check.voices) == {"A"}                                       # the cast is still shown
 
 
+def test_run_narration_goes_through_the_cached_backend(tmp_path, fake, catalog, monkeypatch):
+    s = st.Settings(language="en-US", out_dir=str(tmp_path / "out"), out_name="book",
+                    cache_dir=str(tmp_path / "cache"))
+    asyncio.run(jobs.run_narration("It was late. The end.", s, catalog, backend=fake))
+    assert len(fake.calls) == 1                                    # the given backend, not a new one
+    made = []
+    monkeypatch.setattr(jobs, "make_backend", lambda settings: made.append(settings) or fake)
+    asyncio.run(jobs.run_narration("It was late. The end.", s, catalog))
+    assert made == [s]                                             # by default the app's cached backend
+
+
 def test_run_narration_with_sounds_mixes_one_mp3(tmp_path, fake, catalog):
     from pydub import AudioSegment
 
